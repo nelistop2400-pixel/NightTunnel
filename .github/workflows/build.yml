@@ -1,0 +1,57 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: 7z x NightTunnel.zip -y && cp -r nighttunnel/. .
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: |
+          flutter create --platforms=android --org app.nighttunnel --project-name night_tunnel .
+          rm -rf test
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="night_tunnel"/android:label="NightTunnel"/' $M
+          grep -q 'android.permission.INTERNET' $M || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $M
+          printf '\nandroid {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n}\n' >> android/app/build.gradle.kts
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NightTunnel-android
+          path: build/app/outputs/flutter-apk/*-release.apk
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: 7z x NightTunnel.zip -y && cp -r nighttunnel/. .
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - shell: bash
+        run: |
+          flutter create --platforms=windows --org app.nighttunnel --project-name night_tunnel .
+          rm -rf test
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $core = 'build/windows/x64/runner/Release/core'
+          Invoke-WebRequest https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip -OutFile xray.zip
+          Expand-Archive xray.zip $core
+          Rename-Item "$core/xray.exe" nighttunnel-core.exe
+          if (-not (Test-Path "$core/wintun.dll")) {
+            Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile wintun.zip
+            Expand-Archive wintun.zip wintun-tmp
+            Copy-Item wintun-tmp/wintun/bin/amd64/wintun.dll $core
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NightTunnel-windows
+          path: build/windows/x64/runner/Release/
